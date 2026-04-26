@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>🐷 小猪烟花秀 | 姚懿娟是小猪 🎆</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none; /* 避免拖动干扰，不影响点击弹窗 */
+        }
+
+        body {
+            overflow: hidden;       /* 隐藏滚动条，全屏画布 */
+            background: #0a0f2a;   /* 深邃夜空底色，衬托烟花 */
+            font-family: 'Segoe UI', 'Poppins', 'Noto Sans CJK SC', system-ui, -apple-system, sans-serif;
+        }
+
+        canvas {
+            display: block;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            cursor: pointer;        /* 提示可点击弹出小猪声明 */
+        }
+
+        /* 浮动小提示 (装饰，不影响核心功能) */
+        .tip {
+            position: fixed;
+            bottom: 16px;
+            left: 0;
+            right: 0;
+            text-align: center;
+            pointer-events: none;
+            color: rgba(255, 245, 200, 0.7);
+            background: rgba(0,0,0,0.4);
+            backdrop-filter: blur(4px);
+            font-size: 14px;
+            padding: 6px 12px;
+            width: fit-content;
+            margin: 0 auto;
+            border-radius: 40px;
+            font-weight: 500;
+            z-index: 10;
+            font-family: monospace;
+            letter-spacing: 1px;
+        }
+        
+        .tip span {
+            display: inline-block;
+            animation: gentlePulse 1.2s infinite;
+        }
+
+        @keyframes gentlePulse {
+            0% { opacity: 0.6; transform: scale(1);}
+            100% { opacity: 1; transform: scale(1.02);}
+        }
+    </style>
+</head>
+<body>
+
+<canvas id="fireworkCanvas"></canvas>
+<div class="tip">✨ 点击任意处 再次弹出 ✨  🐷🐷🐷</div>
+
+<script>
+    (function(){
+        // ---------- DOM 元素 ----------
+        const canvas = document.getElementById('fireworkCanvas');
+        let ctx = canvas.getContext('2d');
+
+        // ---------- 全局数据 ----------
+        let pigs = [];          // 所有小猪对象
+        let fireworks = [];     // 上升的烟花弹（未爆炸）
+        let particles = [];     // 爆炸后的粒子集合
+
+        // 动画控制
+        let animationId = null;
+        
+        // 计时器ID (用于定时生成小猪 & 烟花)
+        let pigInterval = null;
+        let fireworkInterval = null;
+        
+        // 画布尺寸
+        let w = window.innerWidth;
+        let h = window.innerHeight;
+        
+        // ---------- 配置参数 ----------
+        const PIG_EMOJI = '🐷';            // 小猪表情包
+        const MAX_PIGS = 55;               // 最多同时存在小猪数量 (性能舒适)
+        const PIG_GEN_INTERVAL = 380;       // 毫秒 生成一头小猪
+        const FIREWORK_GEN_INTERVAL = 700;  // 毫秒 生成一朵上升烟花
+        const GRAVITY = 0.2;               // 粒子重力
+        const GROUND_Y_OFFSET = 30;         // 移除超出底部的偏移量
+        
+        // ---------- 辅助函数 ----------
+        function randomRange(min, max) {
+            return min + Math.random() * (max - min);
+        }
+        
+        // 随机颜色 (鲜艳烟花色)
+        function randomFireworkColor() {
+            const hue = Math.random() * 360;
+            // 饱和度70%～100%，亮度65%～95% 鲜艳夺目
+            return `hsl(${hue}, ${75 + Math.random() * 20}%, ${65 + Math.random() * 25}%)`;
+        }
+        
+        // ---------- 小猪对象 ----------
+        class Piglet {
+            constructor(x, y, size, speedY, speedX) {
+                this.x = x;                 // 当前x坐标
+                this.y = y;                 // 当前y坐标
+                this.size = size;            // 字体大小(px)
+                this.speedY = speedY;        // 下落速度
+                this.speedX = speedX || (Math.random() - 0.5) * 0.8; // 轻微飘移
+                this.rotation = (Math.random() - 0.5) * 0.2; // 视觉微旋转 (弧度)
+            }
+            
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+                // 左右边界轻微弹性限制（避免跑出左右边界太远，但可自然消失）
+                if (this.x < -50) this.x = -50;
+                if (this.x > w + 50) this.x = w + 50;
+            }
+            
+            draw(ctx) {
+                ctx.save();
+                ctx.font = `${this.size}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", system-ui, sans-serif`;
+                ctx.shadowBlur = 0;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                // 给小猪加一点萌萌的粉色光晕 (轻微阴影)
+                ctx.shadowColor = "rgba(255, 160, 180, 0.7)";
+                ctx.shadowBlur = 6;
+                ctx.fillStyle = "#FFB7C5";  // 底色（但emoji自带颜色，仅装饰）
+                // 绘制小猪表情
+                ctx.fillText(PIG_EMOJI, this.x, this.y);
+                // 个别小猪加旋转趣味 (可选)
+                if (this.rotation !== 0) {
+                    // 其实旋转字符也可以，但为了性能简洁不复杂变换，保留创意
+                }
+                ctx.restore();
+            }
+            
+            isOutOfScreen() {
+                // 超出底部+阈值，或超出顶部太离谱（一般不会）且左右超出边界删除
+                return (this.y - this.size > h + 80) || (this.y + this.size < -100) || (this.x + this.size < -100) || (this.x - this.size > w + 100);
+            }
+        }
+        
+        // 生成一头新小猪 (位置在顶部随机X)
+        function generatePig() {
+            if (pigs.length >= MAX_PIGS) return;
+            const size = randomRange(28, 48);      // 表情包大小 28~48px
+            const x = randomRange(30, w - 30);
+            const y = randomRange(-20, 15);        // 从顶部刚开始或稍上方
+            const speedY = randomRange(2.0, 5.6);   // 掉落速度
+            const speedX = randomRange(-0.6, 0.6);
+            pigs.push(new Piglet(x, y, size, speedY, speedX));
+        }
+        
+        // 批量生成初始小猪 (营造开场氛围)
+        function initPigs(count = 12) {
+            for(let i = 0; i < count; i++) {
+                generatePig();
+            }
+        }
+        
+        // ---------- 烟花系统 ----------
+        // 上升烟花弹 (未爆炸)
+        class RisingFirework {
+            constructor(x, y, targetY, vy, color) {
+                this.x = x;
+                this.y = y;
+                this.targetY = targetY;    // 爆炸高度
+                this.vy = vy;              // 上升速度（负值）
+                this.color = color;
+                this.radius = 4;
+                this.exploded = false;
+            }
+            
+            update() {
+                if (!this.exploded) {
+                    this.y += this.vy;
+                    // 达到目标高度 或 超出屏幕上方则爆炸
+                    if (this.y <= this.targetY || this.y < 50) {
+                        this.exploded = true;
+                        // 生成爆炸粒子效果
+                        createExplosion(this.x, this.y, this.color);
+                        return true; // 表示已爆炸，需要从数组中移除
+                    }
+                }
+                return false;
+            }
+            
+            draw(ctx) {
+                if (!this.exploded) {
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                    ctx.fillStyle = this.color;
+                    ctx.shadowBlur = 12;
+                    ctx.shadowColor = this.color;
+                    ctx.fill();
+                    // 加一点拖尾光晕
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y - this.vy * 1.5, this.radius * 0.6, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(255, 200, 100, 0.7)`;
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+                }
+            }
+        }
+        
+        // 爆炸粒子
+        class ExplodeParticle {
+            constructor(x, y, vx, vy, color, size, life, alpha) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.color = color;
+                this.size = size;
+                this.life = life;       // 初始生命值 (帧数)
+                this.maxLife = life;
+                this.alpha = alpha;
+                this.gravity = GRAVITY;
+            }
+            
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += this.gravity;
+                this.life -= 1;
+                // 空气阻力微减速度
+                this.vx *= 0.99;
+                this.vy *= 0.99;
+                this.alpha = Math.max(0, this.alpha * 0.97);
+                return this.life <= 0;
+            }
+            
+            draw(ctx) {
+                ctx.save();
+                ctx.globalAlpha = Math.min(this.alpha, this.life / this.maxLife);
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size * (0.6 + Math.random() * 0.5), 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 5;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+        
+        // 创建爆炸特效 (经典烟花绽放)
+        function createExplosion(x, y, baseColor) {
+            const particleCount = randomRange(18, 32);   // 18~32个绚丽粒子
+            for(let i = 0; i < particleCount; i++) {
+                // 随机方向速度
+                const angle = Math.random() * Math.PI * 2;
+                const speed = randomRange(2, 7);
+                const vx = Math.cos(angle) * speed * (Math.random() * 0.8 + 0.6);
+                const vy = Math.sin(angle) * speed * (Math.random() * 0.8 + 0.6) - 2.5; // 轻微向上喷射感
+                // 粒子颜色在烟花原色附近微调，更绚丽
+                let hueOffset = (Math.random() - 0.5) * 40;
+                let finalColor = baseColor;
+                if (Math.random() > 0.4) {
+                    // 取亮色变奏
+                    finalColor = `hsl(${ (parseInt(baseColor.match(/\d+/)?.[0] || 0) + hueOffset + 360) % 360 }, ${70 + Math.random() * 25}%, ${65 + Math.random() * 25}%)`;
+                }
+                const size = randomRange(2.5, 5.5);
+                const life = randomRange(45, 85);
+                const alpha = 0.9;
+                particles.push(new ExplodeParticle(x, y, vx, vy, finalColor, size, life, alpha));
+            }
+            // 增加额外小火星，让爆炸更饱满
+            for(let i = 0; i < 8; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const vx = Math.cos(angle) * randomRange(1.5, 4);
+                const vy = Math.sin(angle) * randomRange(1.5, 4) - 1;
+                particles.push(new ExplodeParticle(x, y, vx, vy, `hsl(${Math.random() * 360}, 85%, 70%)`, randomRange(2, 4), randomRange(30, 60), 0.8));
+            }
+        }
+        
+        // 生成一朵上升烟花 (从底部)
+        function generateFirework() {
+            if (!ctx) return;
+            if (w <= 0 || h <= 0) return;
+            // 随机 x 位置 (避开边缘太靠边)
+            const x = randomRange(60, w - 60);
+            // 底部起始 Y 坐标
+            const startY = h - 8;
+            // 目标爆炸高度: 屏幕的 18% ~ 65% 区域
+            const targetY = randomRange(h * 0.2, h * 0.68);
+            // 上升速度  -3.0 ~ -6.2  (像素每帧)
+            const vy = randomRange(-3.5, -6.4);
+            const color = randomFireworkColor();
+            fireworks.push(new RisingFirework(x, startY, targetY, vy, color));
+        }
+        
+        // 批量生成初始烟花 (开场氛围)
+        function initFireworks(count = 3) {
+            for(let i=0;i<count;i++) {
+                setTimeout(() => {
+                    generateFirework();
+                }, i * 200);
+            }
+        }
+        
+        // ---------- 更新所有对象 ----------
+        function updatePigs() {
+            for (let i = pigs.length-1; i >= 0; i--) {
+                const pig = pigs[i];
+                pig.update();
+                if (pig.isOutOfScreen()) {
+                    pigs.splice(i,1);
+                }
+            }
+        }
+        
+        function updateFireworks() {
+            for (let i = fireworks.length-1; i >= 0; i--) {
+                const fw = fireworks[i];
+                const exploded = fw.update();
+                if (exploded || fw.exploded) {
+                    fireworks.splice(i,1);
+                }
+            }
+        }
+        
+        function updateParticles() {
+            for (let i=particles.length-1; i>=0; i--) {
+                const p = particles[i];
+                const isDead = p.update();
+                if (isDead || p.life <= 0 || p.alpha <= 0.02) {
+                    particles.splice(i,1);
+                }
+            }
+        }
+        
+        // ---------- 绘图模块 (极致绚丽)----------
+        function drawBackground() {
+            // 深邃夜空渐变，增加烟花对比
+            const grad = ctx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0, '#0a0f2a');
+            grad.addColorStop(0.6, '#141a35');
+            grad.addColorStop(1, '#1e1a3a');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, w, h);
+            // 装饰小星星 (闪烁感)
+            ctx.fillStyle = 'rgba(255,245,210,0.4)';
+            for(let i=0;i<120;i++) {
+                if(i%2 === 0) continue; // 随机不用太多
+                let starX = (i * 131) % w;
+                let starY = (i * 253) % h;
+                ctx.beginPath();
+                ctx.arc(starX, starY, 1 + (i%3), 0, Math.PI*2);
+                ctx.fill();
+            }
+        }
+        
+        function drawPigs() {
+            for(let pig of pigs) {
+                pig.draw(ctx);
+            }
+        }
+        
+        function drawFireworks() {
+            for(let fw of fireworks) {
+                fw.draw(ctx);
+            }
+        }
+        
+        function drawParticles() {
+            for(let p of particles) {
+                p.draw(ctx);
+            }
+        }
+        
+        // 额外掉落光泽 / 地面装饰 (增加趣味)
+        function drawGroundGlow() {
+            // 底部柔光，让烟花上升的起始点有气氛
+            ctx.globalCompositeOperation = 'lighter';
+            const grad = ctx.createLinearGradient(0, h-20, 0, h);
+            grad.addColorStop(0, 'rgba(255, 100, 150, 0)');
+            grad.addColorStop(1, 'rgba(255, 60, 100, 0.25)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, h-40, w, 40);
+            ctx.globalCompositeOperation = 'source-over';
+        }
+        
+        // ---------- 动画主循环 ----------
+        function animate() {
+            if (!ctx) return;
+            // 清理画布
+            drawBackground();
+            
+            // 更新所有物体逻辑
+            updatePigs();
+            updateFireworks();
+            updateParticles();
+            
+            // 绘制所有元素
+            drawPigs();          // 小猪表情包从上方掉落
+            drawFireworks();    // 烟花上升弹体
+            drawParticles();    // 爆炸粒子光彩
+            
+            drawGroundGlow();    // 底部光效升华烟花感
+            
+            // 额外绘制一点动态签名或提示线条 (不干扰)
+            ctx.font = "12px monospace";
+            ctx.fillStyle = "rgba(255,255,200,0.3)";
+            ctx.shadowBlur = 0;
+            ctx.fillText("🐷✨ 小猪祝福 · 烟花漫天 ✨🐷", w-140, h-12);
+            
+            // 继续动画
+            animationId = requestAnimationFrame(animate);
+        }
+        
+        // ---------- 重置/初始化画布状态 (用于响应窗口大小改变) ----------
+        let resizeTimeout = null;
+        function resizeCanvasAndReset() {
+            // 重置宽高属性
+            w = window.innerWidth;
+            h = window.innerHeight;
+            canvas.width = w;
+            canvas.height = h;
+            if (ctx) {
+                // 重新设置一些绘图属性
+                ctx.shadowBlur = 0;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+            }
+            
+            // 重置所有动态数组（避免位置错乱）
+            pigs = [];
+            fireworks = [];
+            particles = [];
+            
+            // 清除之前的定时器，避免大量重复生成
+            if (pigInterval) clearInterval(pigInterval);
+            if (fireworkInterval) clearInterval(fireworkInterval);
+            
+            // 重新生成内容: 适量小猪 & 烟花渐起
+            initPigs(18);                // 18头小猪热闹开场
+            initFireworks(4);            // 开场烟花4发
+            
+            // 启动生成器（持续掉落小猪 & 烟花不断）
+            pigInterval = setInterval(() => {
+                // 控制总数，保持流畅
+                if (pigs.length < MAX_PIGS + 10) generatePig();
+            }, PIG_GEN_INTERVAL);
+            
+            fireworkInterval = setInterval(() => {
+                // 烟花生成频率控制，最多同时存在不超过25个上升烟花（性能）
+                if (fireworks.length < 20) generateFirework();
+                // 额外偶尔双发烟花增加热闹感
+                if (Math.random() < 0.3 && fireworks.length < 24) {
+                    setTimeout(() => generateFirework(), 80);
+                }
+            }, FIREWORK_GEN_INTERVAL);
+        }
+        
+        // 窗口自适应 + 重置场景
+        function handleResize() {
+            if (resizeTimeout) clearTimeout(resizeTimeout);
+            resizeTimeout = setTimeout(() => {
+                resizeCanvasAndReset();
+            }, 150);
+        }
+        
+        // ---------- 弹窗效果 (点进去弹出“姚懿娟是小猪”) ----------
+        // 满足“点进去会弹出”：页面主体canvas点击时弹出经典提示 + 页面加载完成后自动弹出一次
+        function showPopupMessage() {
+            alert("🐽 姚懿娟是小猪 🐽");
+        }
+        
+        // 绑定点击事件（全画布以及任何位置，确保“点进去”触发）
+        function bindClickPopup() {
+            // 在canvas或整个文档上点击均可弹出（增加趣味，且满足点进去触发）
+            canvas.addEventListener('click', (e) => {
+                // 轻微节流没必要，直接弹出，有趣为主
+                showPopupMessage();
+            });
+            // 同时document点击也兼容（避免某些区域空白，但canvas全屏基本覆盖）
+            document.body.addEventListener('click', (e) => {
+                // 避免重复如果目标就是canvas导致连续两次？可以通过标记轻微处理但无伤大雅，因为alert会阻塞，二次也无大碍反而更复合“点进去”
+                // 但为了避免双击弹出的操作感，允许但更符合需求；仅增强响应
+                if(e.target === canvas) return; // canvas已处理过一次，但是alert阻塞，没关系，都弹出其实也无所谓
+                showPopupMessage();
+            });
+        }
+        
+        // 页面加载完毕后初始化动画，弹窗，特效
+        function init() {
+            // 设置canvas原始尺寸
+            resizeCanvasAndReset();
+            
+            // 绑定弹窗点击行为
+            bindClickPopup();
+            
+            // 加载完成立刻弹出提示（满足点进去的第一印象：打开就弹出）
+            setTimeout(() => {
+                showPopupMessage();
+            }, 100);  // 稍微延迟确保canvas渲染完，不影响视觉
+            
+            // 开始动画循环
+            if (animationId) cancelAnimationFrame(animationId);
+            animationId = requestAnimationFrame(animate);
+            
+            // 监听窗口大小变化
+            window.addEventListener('resize', handleResize);
+        }
+        
+        // 启用完整特效，处理可能的异常上下文
+        function setupCanvasContext() {
+            ctx = canvas.getContext('2d');
+            if (!ctx) return false;
+            // 设置文本绘制基线避免偏移
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            return true;
+        }
+        
+        // 启动一切
+        window.addEventListener('load', () => {
+            if(setupCanvasContext()) {
+                init();
+            } else {
+                console.error("无法获取canvas上下文");
+            }
+        });
+        
+        // 页面关闭前清理计时器和动画 (可选，优化)
+        window.addEventListener('beforeunload', () => {
+            if(pigInterval) clearInterval(pigInterval);
+            if(fireworkInterval) clearInterval(fireworkInterval);
+            if(animationId) cancelAnimationFrame(animationId);
+        });
+        
+    })();
+</script>
+</body>
+</html>
